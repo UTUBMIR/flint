@@ -30,48 +30,51 @@ ensureDir(cdnDir);
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 const normalizeVersion = (version) => String(version).replace(/^[~^]/, "");
 const monacoVersion = normalizeVersion(packageJson.dependencies["monaco-editor"]);
-const shoelaceVersion = normalizeVersion(packageJson.devDependencies["@shoelace-style/shoelace"]);
+const monacoCdnBase = `https://cdn.jsdelivr.net/npm/monaco-editor@${monacoVersion}/min/vs`;
+
+const shoelaceIcons = JSON.parse(fs.readFileSync(path.join(__dirname, "shoelace-icons.json"), "utf8"));
 
 let indexHtml = fs.readFileSync(path.join(projectRoot, "index.html"), "utf8");
 
-indexHtml = replaceOrThrow(
-    indexHtml,
-    '<link rel="stylesheet" href="./dist/vendor/shoelace/themes/dark.css">',
-    `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@${shoelaceVersion}/cdn/themes/dark.css">`
-);
+// Shoelace (bundle, theme, icons) and xterm.css are self-hosted: jsDelivr's
+// shoelace.js fans out into ~210 per-component chunks, while the tree-shaken
+// bundle from `npm run build:shoelace` is a single file.
 
 indexHtml = replaceOrThrow(
     indexHtml,
-    '<link rel="stylesheet" data-name="vs/editor/editor.main" href="./dist/vendor/monaco/vs/editor/editor.main.css">',
-    `<link rel="stylesheet" data-name="vs/editor/editor.main" href="https://unpkg.com/monaco-editor@${monacoVersion}/min/vs/editor/editor.main.css">`
+    '    <link rel="manifest" href="./manifest.webmanifest">',
+    `    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>\n    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">\n    <link rel="manifest" href="./manifest.webmanifest">`
 );
 
 indexHtml = replaceOrThrow(
     indexHtml,
     '        window.FLINT_MONACO_VS_PATH = "./dist/vendor/monaco/vs";',
-    `        window.FLINT_MONACO_VS_PATH = "https://unpkg.com/monaco-editor@${monacoVersion}/min/vs";`
+    `        window.FLINT_MONACO_VS_PATH = "${monacoCdnBase}";`
 );
 
-indexHtml = replaceOrThrow(
-    indexHtml,
-    '<script src="./dist/vendor/monaco/vs/loader.js"></script>',
-    `<script src="https://unpkg.com/monaco-editor@${monacoVersion}/min/vs/loader.js"></script>`
-);
-
-indexHtml = replaceOrThrow(
-    indexHtml,
-    '<script src="./dist/vendor/monaco/vs/editor/editor.main.js"></script>',
-    `<script src="https://unpkg.com/monaco-editor@${monacoVersion}/min/vs/editor/editor.main.js"></script>`
-);
-
-indexHtml = replaceOrThrow(
-    indexHtml,
-    '<script type="module" src="./dist/vendor/shoelace/shoelace.js"></script>',
-    `<script type="module" src="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@${shoelaceVersion}/cdn/shoelace.js"></script>`
-);
 
 fs.writeFileSync(path.join(cdnDir, "index.html"), indexHtml);
 
 copyRecursive(path.join(projectRoot, "style.css"), path.join(cdnDir, "style.css"));
 copyRecursive(path.join(projectRoot, "manifest.webmanifest"), path.join(cdnDir, "manifest.webmanifest"));
 copyRecursive(path.join(projectRoot, "assets"), path.join(cdnDir, "assets"));
+
+copyRecursive(
+    path.join(projectRoot, "dist", "vendor", "shoelace", "shoelace.js"),
+    path.join(cdnDir, "dist", "vendor", "shoelace", "shoelace.js")
+);
+copyRecursive(
+    path.join(projectRoot, "dist", "vendor", "shoelace", "themes", "dark.css"),
+    path.join(cdnDir, "dist", "vendor", "shoelace", "themes", "dark.css")
+);
+for (const iconName of shoelaceIcons) {
+    copyRecursive(
+        path.join(projectRoot, "dist", "vendor", "shoelace", "assets", "icons", `${iconName}.svg`),
+        path.join(cdnDir, "dist", "vendor", "shoelace", "assets", "icons", `${iconName}.svg`)
+    );
+}
+
+copyRecursive(
+    path.join(projectRoot, "dist", "vendor", "xterm", "xterm.css"),
+    path.join(cdnDir, "dist", "vendor", "xterm", "xterm.css")
+);

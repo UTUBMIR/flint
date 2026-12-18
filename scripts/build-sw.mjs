@@ -28,10 +28,31 @@ function normalizeVersion(version) {
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 const monacoVersion = normalizeVersion(packageJson.dependencies["monaco-editor"]);
-const shoelaceVersion = normalizeVersion(packageJson.devDependencies["@shoelace-style/shoelace"]);
-const esbuildVersion = normalizeVersion(packageJson.devDependencies["esbuild-wasm"]);
 
 const shoelaceIcons = JSON.parse(fs.readFileSync(path.join(__dirname, "shoelace-icons.json"), "utf8"));
+
+// Monaco files fetched at startup for the default layout (which opens a code
+// editor). Hashes are wildcarded so Monaco upgrades keep matching. Workers,
+// locales and extra languages load on demand and are cached at runtime by the
+// stale-while-revalidate handler.
+const MONACO_STARTUP_PATTERNS = [
+    /^loader\.js$/,
+    /^nls\.messages-loader\.js$/,
+    /^editor\/editor\.main\.js$/,
+    /^editor\.api\.[^/]+\.js$/,
+    /^style\.css$/,
+    /^yaml\.contribution\.[^/]+\.js$/,
+    /^language\/(css|html|json|typescript)\/monaco\.contribution\.js$/,
+    /^typescript\.[^/]+\.js$/,
+    /^tsMode\.[^/]+\.js$/,
+    /^jsonMode\.[^/]+\.js$/,
+    /^workers\.[^/]+\.js$/,
+    /^lspLanguageFeatures\.[^/]+\.js$/
+];
+
+function isMonacoStartupFile(vsRelativePath) {
+    return MONACO_STARTUP_PATTERNS.some((pattern) => pattern.test(vsRelativePath));
+}
 
 const args = process.argv.slice(2);
 function argValue(name) {
@@ -47,22 +68,36 @@ function buildDefaultPrecache() {
     const distDir = path.join(projectRoot, "dist");
     const files = getAllFiles(distDir, distDir);
 
+    // App shell + startup set only. Compile-time-only weight (esbuild wasm,
+    // currently ~14 MB) and on-demand monaco files stay out: they are cached
+    // at runtime by the stale-while-revalidate handler after first use.
+    const keep = files.filter((file) => {
+        if (file === "main.js" || file === "main.css") return true;
+        if (file === "vendor/shoelace/shoelace.js") return true;
+        if (file === "vendor/shoelace/themes/dark.css") return true;
+        if (file.startsWith("vendor/shoelace/assets/icons/")) return true;
+        if (file === "vendor/xterm/xterm.css") return true;
+        if (file.startsWith("vendor/monaco/vs/")) {
+            return isMonacoStartupFile(file.slice("vendor/monaco/vs/".length));
+        }
+        return false;
+    });
+
     return [
         "./",
         "./index.html",
         "./style.css",
         "./manifest.webmanifest",
         "./assets/icon.svg",
-        ...files.map((file) => `./dist/${file}`)
+        ...keep.map((file) => `./dist/${file}`)
     ];
 }
 
 function buildCdnPrecache() {
     const monacoBase = path.join(projectRoot, "node_modules", "monaco-editor", "min", "vs");
-    const monacoFiles = getAllFiles(monacoBase, monacoBase);
+    const monacoFiles = getAllFiles(monacoBase, monacoBase).filter(isMonacoStartupFile);
 
-    const shoelaceBase = "https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@";
-    const monacoBaseUrl = `https://unpkg.com/monaco-editor@${monacoVersion}/min/vs`;
+    const monacoBaseUrl = `https://cdn.jsdelivr.net/npm/monaco-editor@${monacoVersion}/min/vs`;
 
     return [
         "./",
@@ -72,11 +107,10 @@ function buildCdnPrecache() {
         "./assets/icon.svg",
         "./dist/main.css",
         "./dist/main.js",
-        `https://cdn.jsdelivr.net/npm/esbuild-wasm@${esbuildVersion}/esm/browser.min.js`,
-        `https://cdn.jsdelivr.net/npm/esbuild-wasm@${esbuildVersion}/esbuild.wasm`,
-        `${shoelaceBase}${shoelaceVersion}/cdn/themes/dark.css`,
-        `${shoelaceBase}${shoelaceVersion}/cdn/shoelace.js`,
-        ...shoelaceIcons.map((name) => `${shoelaceBase}${shoelaceVersion}/cdn/assets/icons/${name}.svg`),
+        "./dist/vendor/shoelace/shoelace.js",
+        "./dist/vendor/shoelace/themes/dark.css",
+        ...shoelaceIcons.map((name) => `./dist/vendor/shoelace/assets/icons/${name}.svg`),
+        "./dist/vendor/xterm/xterm.css",
         ...monacoFiles.map((file) => `${monacoBaseUrl}/${file}`)
     ];
 }

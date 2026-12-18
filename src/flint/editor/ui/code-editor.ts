@@ -146,6 +146,7 @@ export class CodeEditor {
     private static modulesByPath: Map<string, ModuleExports> = new Map();
     private static completionsInstalled = false;
     private static monacoLoadPromise: Promise<void> | null = null;
+    private static loaderLoadPromise: Promise<void> | null = null;
     private static libsLoaded = false;
     private static beforeUnloadInstalled = false;
 
@@ -203,6 +204,22 @@ export class CodeEditor {
             ?? "./dist/vendor/monaco/vs";
     }
 
+    private static loadMonacoLoader(): Promise<void> {
+        if (!this.loaderLoadPromise) {
+            this.loaderLoadPromise = new Promise<void>((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = `${this.getMonacoVsPath()}/loader.js`;
+                script.onload = () => resolve();
+                script.onerror = () => {
+                    this.loaderLoadPromise = null;
+                    reject(new Error("Monaco AMD loader failed to load"));
+                };
+                document.head.appendChild(script);
+            });
+        }
+        return this.loaderLoadPromise;
+    }
+
     private static getLanguageFromPath(path: string): string {
         const ext = path.split(".").at(-1) ?? "";
         return this.typeNames[ext] ?? "typescript";
@@ -227,6 +244,11 @@ export class CodeEditor {
     private static async waitForMonaco(): Promise<void> {
         if (this.hasTypescriptSupport()) {
             return;
+        }
+
+        // Ensure the AMD loader exists (injected on demand; see loadMonacoLoader).
+        if (typeof (globalThis as { require?: unknown }).require !== "function") {
+            await this.loadMonacoLoader();
         }
 
         // Hard reload (Ctrl+Shift+R) bypasses cache and can leave AMD loader in bad state
@@ -849,7 +871,7 @@ export class CodeEditor {
         const dispTsFile: { dispose(): void } = (Monaco.languages.typescript.typescriptDefaults as unknown as { addExtraLib: (t: string, p: string) => { dispose(): void } }).addExtraLib(text, fileUri);
         const dispJs: { dispose(): void } = (Monaco.languages.typescript.javascriptDefaults as unknown as { addExtraLib: (t: string, p: string) => { dispose(): void } }).addExtraLib(text, normalized);
         const dispJsFile: { dispose(): void } = (Monaco.languages.typescript.javascriptDefaults as unknown as { addExtraLib: (t: string, p: string) => { dispose(): void } }).addExtraLib(text, fileUri);
-        this.extraLibDisposables.set(normalized, { dispose: () => { try { dispTs?.dispose?.(); } catch {} try { dispTsFile?.dispose?.(); } catch {} try { dispJs?.dispose?.(); } catch {} try { dispJsFile?.dispose?.(); } catch {} } });
+        this.extraLibDisposables.set(normalized, { dispose: () => { try { dispTs?.dispose?.(); } catch { } try { dispTsFile?.dispose?.(); } catch { } try { dispJs?.dispose?.(); } catch { } try { dispJsFile?.dispose?.(); } catch { } } });
         this.fileHashes.set(normalized, h);
         const mod: ModuleExports = { path: toModuleSpecifier(normalized), ...parseExports(text) };
         this.modulesByPath.set(mod.path, mod);
